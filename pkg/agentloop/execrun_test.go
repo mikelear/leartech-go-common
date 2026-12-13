@@ -236,3 +236,33 @@ func TestRunInGroup_RecordsTheResolvedSessionID(t *testing.T) {
 		t.Errorf("SessionID = %q, want the late-resolved id", e.SessionID)
 	}
 }
+
+// A script that touches the terminal must fail, not stop. A process group that
+// holds the shell's controlling terminal without being its foreground group is
+// stopped by the kernel on the first read (SIGTTIN), and the shell sees only a
+// call that never returns — measured at 0.04s into the read, with no prompt for
+// the rest of the timeout.
+func TestBash_TheScriptCannotBeStoppedByATerminalRead(t *testing.T) {
+	root := t.TempDir()
+
+	// Its own session means no controlling terminal, so there is nothing for a
+	// read to wait on: tpgid is 0 (darwin) or -1 (linux) and never a live group.
+	out, err := bashOut(t, root, `ps -o tpgid= -p $$ | tr -d ' '`, 0)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	switch got := strings.TrimSpace(out); got {
+	case "0", "-1", "":
+	default:
+		t.Fatalf("controlling terminal process group = %q; a read of /dev/tty from it stops the whole run", got)
+	}
+
+	// The read itself returns instead of blocking until the timeout kills it.
+	start := time.Now()
+	if _, err := bashOut(t, root, "read x </dev/tty || true", 2*time.Second); err != nil {
+		t.Fatalf("read of /dev/tty: %v", err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("the read took %s — the script was stopped, not failed", took)
+	}
+}
