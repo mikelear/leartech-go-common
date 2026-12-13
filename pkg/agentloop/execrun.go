@@ -55,10 +55,13 @@ func runInGroup(ctx context.Context, dir, input, tool, what string, opts ExecOpt
 	cmd.Stdin = bytes.NewReader([]byte(input))
 	cmd.Env = os.Environ()
 
-	// Setpgid puts the script in its own group so the whole tree can be
-	// killed — by the timeout below, and by `exec kill` from another
-	// terminal. WaitDelay forces the pipes shut for anything that survives.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Setsid, not Setpgid: the script needs its own group so the whole tree
+	// can be killed, AND a session with no controlling terminal, so a read of
+	// /dev/tty fails instead of stopping it. WaitDelay forces the pipes shut
+	// for anything that survives.
+	//
+	// proven-by: TestBash_TheScriptCannotBeStoppedByATerminalRead
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil
