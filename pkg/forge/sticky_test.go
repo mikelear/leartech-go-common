@@ -73,6 +73,9 @@ func (f *fakeForge) CreateIssue(_ context.Context, _ forge.Repo, title, body str
 	f.nextID++
 	return forge.Issue{Number: int(f.nextID), Title: title, Body: body, Labels: labels}, nil
 }
+func (f *fakeForge) SearchIssues(context.Context, []string, string) ([]forge.Issue, error) {
+	return nil, nil
+}
 func (f *fakeForge) FileAt(context.Context, forge.Repo, string, string) (forge.File, error) {
 	return forge.File{}, forge.ErrNotFound
 }

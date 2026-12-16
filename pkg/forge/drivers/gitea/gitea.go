@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -371,6 +372,22 @@ type gtIssue struct {
 	} `json:"labels"`
 }
 
+// gtSearchIssue is one row of Gitea's cross-repository issues search. `pull_request` is absent
+// (null) on an issue and an object on a pull request.
+type gtSearchIssue struct {
+	Number     int    `json:"number"`
+	Title      string `json:"title"`
+	State      string `json:"state"`
+	HTMLURL    string `json:"html_url"`
+	Repository struct {
+		FullName string `json:"full_name"`
+	} `json:"repository"`
+	Labels []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
+	PullRequest json.RawMessage `json:"pull_request"`
+}
+
 // GetIssue implements forge.Forge.
 func (c *Client) GetIssue(ctx context.Context, repo forge.Repo, number int) (forge.Issue, error) {
 	var out gtIssue
@@ -388,6 +405,43 @@ func (c *Client) GetIssue(ctx context.Context, repo forge.Repo, number int) (for
 		Number: out.Number, Title: out.Title, Body: out.Body,
 		State: out.State, Labels: labels, URL: out.HTMLURL,
 	}, nil
+}
+
+// SearchIssues implements forge.Forge: Gitea's cross-repository issues search, which is the
+// equivalent of `gh search issues`. `labels` is an OR list there (an item needs any one of them).
+func (c *Client) SearchIssues(ctx context.Context, labels []string, state string) ([]forge.Issue, error) {
+	if state == "" {
+		state = "open"
+	}
+	q := url.Values{}
+	q.Set("state", state)
+	q.Set("limit", "50")
+	if len(labels) > 0 {
+		q.Set("labels", strings.Join(labels, ","))
+	}
+	var out []forge.Issue
+	for page := 1; ; page++ {
+		q.Set("page", strconv.Itoa(page))
+		var batch []gtSearchIssue
+		if err := c.do(ctx, http.MethodGet, "/repos/issues/search?"+q.Encode(), nil, &batch); err != nil {
+			return nil, err
+		}
+		for _, it := range batch {
+			names := make([]string, 0, len(it.Labels))
+			for _, l := range it.Labels {
+				if l.Name != "" {
+					names = append(names, l.Name)
+				}
+			}
+			out = append(out, forge.Issue{
+				Number: it.Number, Title: it.Title, State: it.State, Labels: names,
+				URL: it.HTMLURL, Repo: it.Repository.FullName, IsPR: it.PullRequest != nil,
+			})
+		}
+		if len(batch) < 50 {
+			return out, nil
+		}
+	}
 }
 
 // CreateIssue implements forge.Forge.

@@ -153,6 +153,12 @@ type Issue struct {
 	State  string
 	Labels []string
 	URL    string
+	// Repo is owner/name of the repository the issue belongs to. Set by SearchIssues, which
+	// searches across repositories; GetIssue leaves it empty because the caller named the repo.
+	Repo string
+	// IsPR reports that the row is a pull request. On both forges a PR and an issue share one
+	// number space and a PR carries issue labels.
+	IsPR bool
 }
 
 // File is one file's contents at a ref.
@@ -231,6 +237,11 @@ type Forge interface {
 	// forge recorded it (its number and URL are the caller's handle on the work
 	// item). Labels are the forge's ISSUE labels on both forges.
 	CreateIssue(ctx context.Context, repo Repo, title, body string, labels []string) (Issue, error)
+
+	// SearchIssues lists issues and pull requests carrying ANY of the given labels, across every
+	// repository the credential can see. state is "open" (the default when empty) or "all".
+	// This is the forge-neutral form of `gh search issues label:"a" label:"b" is:open`.
+	SearchIssues(ctx context.Context, labels []string, state string) ([]Issue, error)
 
 	// FileAt reads one file's contents at ref. ref may be a branch, tag or SHA;
 	// empty means the repo's default branch.
