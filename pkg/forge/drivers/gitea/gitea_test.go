@@ -409,3 +409,48 @@ func TestCreateIssuePostsTheTitleBodyAndLabels(t *testing.T) {
 		t.Fatalf("issue = %+v", is)
 	}
 }
+
+// THE /ba QUEUE IS A CROSS-REPOSITORY LABEL SEARCH, and Gitea's /repos/issues/search is the
+// `gh search issues` equivalent: rows carry the repository they belong to, and a pull request
+// is told apart by a non-null `pull_request` (an issue and a PR share one number space).
+//
+// proven-by: TestSearchIssuesCarriesTheRepoLabelsAndIsPR
+func TestSearchIssuesCarriesTheRepoLabelsAndIsPR(t *testing.T) {
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		if !strings.HasSuffix(r.URL.Path, "/repos/issues/search") {
+			t.Errorf("path = %s, want /repos/issues/search", r.URL.Path)
+		}
+		w.Write([]byte(`[
+		 {"number":12,"title":"ba-question: FX","state":"open","html_url":"u12",
+		  "repository":{"full_name":"customer17/plan-catalog"},"labels":[{"name":"ba-question"}]},
+		 {"number":11,"title":"research: finding","state":"open","html_url":"u11",
+		  "repository":{"full_name":"customer17/plan-catalog"},"labels":[{"name":"ba-question"}],
+		  "pull_request":{"merged":false}}
+		]`))
+	}))
+	defer srv.Close()
+	c := gitea.New(srv.URL, "t", srv.Client())
+	got, err := c.SearchIssues(context.Background(), []string{"ba-question", "feature-request"}, "open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("rows = %d, want 2", len(got))
+	}
+	if got[0].Repo != "customer17/plan-catalog" || got[0].IsPR {
+		t.Fatalf("issue row = %+v", got[0])
+	}
+	if !got[1].IsPR {
+		t.Fatalf("the PR row is not marked: %+v", got[1])
+	}
+	if len(got[0].Labels) != 1 || got[0].Labels[0] != "ba-question" {
+		t.Fatalf("labels = %v", got[0].Labels)
+	}
+	for _, want := range []string{"state=open", "labels=ba-question%2Cfeature-request"} {
+		if !strings.Contains(gotQuery, want) {
+			t.Errorf("query %q is missing %q", gotQuery, want)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -366,6 +367,20 @@ type ghIssue struct {
 	} `json:"labels"`
 }
 
+// ghSearchIssue is one item of GitHub's /search/issues answer. `pull_request` is absent on an
+// issue and an object on a pull request.
+type ghSearchIssue struct {
+	Number        int    `json:"number"`
+	Title         string `json:"title"`
+	State         string `json:"state"`
+	HTMLURL       string `json:"html_url"`
+	RepositoryURL string `json:"repository_url"`
+	Labels        []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
+	PullRequest json.RawMessage `json:"pull_request"`
+}
+
 // GetIssue implements forge.Forge.
 func (c *Client) GetIssue(ctx context.Context, repo forge.Repo, number int) (forge.Issue, error) {
 	var out ghIssue
@@ -383,6 +398,58 @@ func (c *Client) GetIssue(ctx context.Context, repo forge.Repo, number int) (for
 		Number: out.Number, Title: out.Title, Body: out.Body,
 		State: out.State, Labels: labels, URL: out.HTMLURL,
 	}, nil
+}
+
+// SearchIssues implements forge.Forge: GitHub's issue search, the same query `gh search issues`
+// sends — one label qualifier per label (GitHub ORs qualifiers of the same kind) and is:open
+// unless state is "all".
+func (c *Client) SearchIssues(ctx context.Context, labels []string, state string) ([]forge.Issue, error) {
+	parts := make([]string, 0, len(labels)+1)
+	for _, l := range labels {
+		parts = append(parts, fmt.Sprintf("label:%q", l))
+	}
+	if state != "all" {
+		parts = append(parts, "is:open")
+	} else {
+		parts = append(parts, "is:issue", "is:pr")
+	}
+	q := url.Values{}
+	q.Set("q", strings.Join(parts, " "))
+	q.Set("per_page", "100")
+	var out []forge.Issue
+	for page := 1; ; page++ {
+		q.Set("page", strconv.Itoa(page))
+		var res struct {
+			Items []ghSearchIssue `json:"items"`
+		}
+		if err := c.do(ctx, http.MethodGet, "/search/issues?"+q.Encode(), nil, &res); err != nil {
+			return nil, err
+		}
+		for _, it := range res.Items {
+			names := make([]string, 0, len(it.Labels))
+			for _, l := range it.Labels {
+				if l.Name != "" {
+					names = append(names, l.Name)
+				}
+			}
+			out = append(out, forge.Issue{
+				Number: it.Number, Title: it.Title, State: it.State, Labels: names,
+				URL: it.HTMLURL, Repo: repoFromAPIURL(it.RepositoryURL), IsPR: it.PullRequest != nil,
+			})
+		}
+		if len(res.Items) < 100 {
+			return out, nil
+		}
+	}
+}
+
+// repoFromAPIURL turns ".../repos/owner/name" into "owner/name".
+func repoFromAPIURL(u string) string {
+	i := strings.Index(u, "/repos/")
+	if i < 0 {
+		return ""
+	}
+	return strings.Trim(u[i+len("/repos/"):], "/")
 }
 
 // CreateIssue implements forge.Forge.

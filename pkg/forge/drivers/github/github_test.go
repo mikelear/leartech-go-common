@@ -470,3 +470,45 @@ func TestAdminSurface_CollaboratorBody(t *testing.T) {
 		t.Fatalf("permission body = %v", got["permission"])
 	}
 }
+
+// THE SAME QUEUE ON GITHUB: /search/issues with one label qualifier per label and is:open, and
+// the repo read back out of repository_url.
+//
+// proven-by: TestSearchIssuesSendsLabelQualifiersAndReadsTheRepo
+func TestSearchIssuesSendsLabelQualifiersAndReadsTheRepo(t *testing.T) {
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		if !strings.HasSuffix(r.URL.Path, "/search/issues") {
+			t.Errorf("path = %s, want /search/issues", r.URL.Path)
+		}
+		w.Write([]byte(`{"items":[
+		 {"number":12,"title":"ba-question: FX","state":"open","html_url":"u12",
+		  "repository_url":"https://api.github.com/repos/mikelear/leartech-project-demo",
+		  "labels":[{"name":"ba-question"}]},
+		 {"number":4,"title":"feature","state":"open","html_url":"u4",
+		  "repository_url":"https://api.github.com/repos/other/repo",
+		  "labels":[{"name":"feature-request"}],"pull_request":{}}
+		]}`))
+	}))
+	defer srv.Close()
+	c := github.New(srv.URL, "t", srv.Client())
+	got, err := c.SearchIssues(context.Background(), []string{"ba-question", "feature-request"}, "open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("rows = %d, want 2", len(got))
+	}
+	if got[0].Repo != "mikelear/leartech-project-demo" || got[0].IsPR {
+		t.Fatalf("issue row = %+v", got[0])
+	}
+	if !got[1].IsPR || got[1].Repo != "other/repo" {
+		t.Fatalf("PR row = %+v", got[1])
+	}
+	for _, want := range []string{"label%3A%22ba-question%22", "is%3Aopen"} {
+		if !strings.Contains(gotQuery, want) {
+			t.Errorf("query %q is missing %q", gotQuery, want)
+		}
+	}
+}
