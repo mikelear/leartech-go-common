@@ -227,6 +227,11 @@ type Forge interface {
 	// GetIssue reads one issue.
 	GetIssue(ctx context.Context, repo Repo, number int) (Issue, error)
 
+	// CreateIssue opens an issue with the given labels, returning it as the
+	// forge recorded it (its number and URL are the caller's handle on the work
+	// item). Labels are the forge's ISSUE labels on both forges.
+	CreateIssue(ctx context.Context, repo Repo, title, body string, labels []string) (Issue, error)
+
 	// FileAt reads one file's contents at ref. ref may be a branch, tag or SHA;
 	// empty means the repo's default branch.
 	FileAt(ctx context.Context, repo Repo, path, ref string) (File, error)
