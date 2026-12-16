@@ -385,6 +385,29 @@ func (c *Client) GetIssue(ctx context.Context, repo forge.Repo, number int) (for
 	}, nil
 }
 
+// CreateIssue implements forge.Forge.
+func (c *Client) CreateIssue(ctx context.Context, repo forge.Repo, title, body string, labels []string) (forge.Issue, error) {
+	var out ghIssue
+	path := fmt.Sprintf("/repos/%s/%s/issues", repo.Owner, repo.Name)
+	in := map[string]any{"title": title, "body": body}
+	if len(labels) > 0 {
+		in["labels"] = labels
+	}
+	if err := c.do(ctx, http.MethodPost, path, in, &out); err != nil {
+		return forge.Issue{}, err
+	}
+	names := make([]string, 0, len(out.Labels))
+	for _, l := range out.Labels {
+		if l.Name != "" {
+			names = append(names, l.Name)
+		}
+	}
+	return forge.Issue{
+		Number: out.Number, Title: out.Title, Body: out.Body,
+		State: out.State, Labels: names, URL: out.HTMLURL,
+	}, nil
+}
+
 // FileAt implements forge.Forge.
 func (c *Client) FileAt(ctx context.Context, repo forge.Repo, path, ref string) (forge.File, error) {
 	var out struct {

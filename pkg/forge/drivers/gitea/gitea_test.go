@@ -375,3 +375,37 @@ func TestAdminSurface_CreateOrgRepoAndUser(t *testing.T) {
 		t.Fatalf("or=%+v err=%v", or, err)
 	}
 }
+
+// A ba-question Issue posted from the CLI is a POST to the forge's issues endpoint with the
+// label that makes it the BA queue — and the forge's answer (its number and URL) is what the
+// caller reports to the person who filed it.
+//
+// proven-by: TestCreateIssuePostsTheTitleBodyAndLabels
+func TestCreateIssuePostsTheTitleBodyAndLabels(t *testing.T) {
+	var gotMethod, gotPath string
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath = r.Method, r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.Write([]byte(`{"number":9,"title":"t","body":"b","state":"open","html_url":"https://f/o/r/issues/9","labels":[{"name":"ba-question"}]}`))
+	}))
+	defer srv.Close()
+	c := gitea.New(srv.URL, "t", srv.Client())
+	is, err := c.CreateIssue(context.Background(), forge.Repo{Owner: "customer17", Name: "plan-catalog"}, "t", "b", []string{"ba-question"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodPost || !strings.HasSuffix(gotPath, "/repos/customer17/plan-catalog/issues") {
+		t.Fatalf("%s %s", gotMethod, gotPath)
+	}
+	if got["title"] != "t" || got["body"] != "b" {
+		t.Fatalf("body sent = %v", got)
+	}
+	ls, _ := got["labels"].([]any)
+	if len(ls) != 1 || ls[0] != "ba-question" {
+		t.Fatalf("labels sent = %v", got["labels"])
+	}
+	if is.Number != 9 || is.URL != "https://f/o/r/issues/9" {
+		t.Fatalf("issue = %+v", is)
+	}
+}

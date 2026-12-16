@@ -69,6 +69,10 @@ func (f *fakeForge) PullRequestDiff(context.Context, forge.Repo, int) (string, e
 func (f *fakeForge) GetIssue(context.Context, forge.Repo, int) (forge.Issue, error) {
 	return forge.Issue{}, forge.ErrNotFound
 }
+func (f *fakeForge) CreateIssue(_ context.Context, _ forge.Repo, title, body string, labels []string) (forge.Issue, error) {
+	f.nextID++
+	return forge.Issue{Number: int(f.nextID), Title: title, Body: body, Labels: labels}, nil
+}
 func (f *fakeForge) FileAt(context.Context, forge.Repo, string, string) (forge.File, error) {
 	return forge.File{}, forge.ErrNotFound
 }
