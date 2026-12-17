@@ -453,7 +453,8 @@ func TestSearchIssuesCarriesTheRepoLabelsAndIsPR(t *testing.T) {
 		}
 		w.Write([]byte(`[
 		 {"number":12,"title":"ba-question: FX","state":"open","html_url":"u12",
-		  "repository":{"full_name":"customer17/plan-catalog"},"labels":[{"name":"ba-question"}]},
+		  "repository":{"full_name":"customer17/plan-catalog"},"labels":[{"name":"ba-question"}],
+		  "pull_request":null},
 		 {"number":11,"title":"research: finding","state":"open","html_url":"u11",
 		  "repository":{"full_name":"customer17/plan-catalog"},"labels":[{"name":"ba-question"}],
 		  "pull_request":{"merged":false}}

@@ -434,7 +434,7 @@ func (c *Client) SearchIssues(ctx context.Context, labels []string, state string
 			}
 			out = append(out, forge.Issue{
 				Number: it.Number, Title: it.Title, State: it.State, Labels: names,
-				URL: it.HTMLURL, Repo: repoFromAPIURL(it.RepositoryURL), IsPR: it.PullRequest != nil,
+				URL: it.HTMLURL, Repo: repoFromAPIURL(it.RepositoryURL), IsPR: jsonPresent(it.PullRequest),
 			})
 		}
 		if len(res.Items) < 100 {
@@ -602,4 +602,10 @@ func (c *Client) AddCollaborator(ctx context.Context, repo forge.Repo, username,
 	path := fmt.Sprintf("/repos/%s/%s/collaborators/%s", repo.Owner, repo.Name, username)
 	body := map[string]any{"permission": permission}
 	return c.do(ctx, http.MethodPut, path, body, nil)
+}
+
+// jsonPresent: a JSON null unmarshals into json.RawMessage as the bytes "null", which is non-nil.
+func jsonPresent(v json.RawMessage) bool {
+	t := strings.TrimSpace(string(v))
+	return t != "" && t != "null"
 }
