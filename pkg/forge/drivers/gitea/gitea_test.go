@@ -551,3 +551,21 @@ func TestFindOpenPRByHead_MatchesForgejoPullRef(t *testing.T) {
 		t.Fatalf("matched wrong PR: %d", pr.Number)
 	}
 }
+
+// FindPRByHead is the same match on the same resolved value: the "all" state lookup is what
+// pr_context falls back to when the run carries no targetPR, and a Forgejo PR's head.ref is
+// refs/pull/<n>/head with the branch in head.label.
+func TestFindPRByHead_MatchesForgejoPullRef(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`[{"number":2,"state":"closed","merged":true,"head":{"ref":"refs/pull/2/head","label":"docs/how-it-is-verified"},"base":{"ref":"main"}}]`))
+	}))
+	defer srv.Close()
+	c := gitea.New(srv.URL, "t", srv.Client())
+	pr, err := c.FindPRByHead(context.Background(), forge.Repo{Owner: "o", Name: "r"}, "docs/how-it-is-verified", forge.StateAll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.Number != 2 || !pr.Merged || pr.HeadBranch != "docs/how-it-is-verified" {
+		t.Fatalf("wrong PR: %+v", pr)
+	}
+}

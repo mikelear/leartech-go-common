@@ -375,7 +375,7 @@ func (c *Client) FindPRByHead(ctx context.Context, repo forge.Repo, head string,
 		return forge.PullRequest{}, err
 	}
 	for _, p := range out {
-		if p.Head.Ref == head {
+		if headBranch(p.Head.Ref, p.Head.Label) == head {
 			return p.toForge(), nil
 		}
 	}
