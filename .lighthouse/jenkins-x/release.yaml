@@ -129,27 +129,26 @@ spec:
           script: |
             #!/bin/sh
             set -e
-            # Kick the Renovate cronjob so consumer repos see the new tag
-            # within minutes. Renovate's normal schedule is Monday 7am;
-            # this collapses that latency. Idempotent — Renovate detects
-            # nothing to bump if the tag isn't actually new yet (e.g.
-            # non-primary cluster ran first and the tag isn't there).
-            JOB="renovate-after-go-common-$(date +%s)"
-            echo "==> creating one-shot ${JOB} from cronjob/renovate"
-            # THE FAILURE IS REPORTED, NOT TURNED INTO A LOG LINE.
-            #
-            # This was `kubectl ... || echo "::WARN ..."`, which is the exact
-            # shape leartech-or-echo-swallow catches: a broken trigger and a
-            # working one are indistinguishable in a green step. Renovate
-            # failing here IS non-fatal — the Monday cron still picks the bump
-            # up — so the step still succeeds, but the outcome is recorded
-            # explicitly rather than hidden behind ||.
-            rc=0
-            kubectl -n jx create job --from=cronjob/renovate "${JOB}" || rc=$?
-            if [ "$rc" -ne 0 ]; then
-              echo "::WARN renovate trigger exited ${rc}; the Monday cron will pick up the bump"
+            PROJECT="${REPO_OWNER:-mikelear}/${REPO_NAME:-leartech-go-common}"
+            JOB=renovate
+            if ! kubectl -n jx get renovatejob "$JOB" >/dev/null; then
+              echo "::WARN no renovatejob/${JOB} on this cluster (the Renovate scans live on GCP only); nothing to trigger"
+              exit 0
+            fi
+            known() {
+              kubectl -n jx get renovatejob "$JOB" -o jsonpath='{.status.projects[*].name}' \
+                | tr ' ' '\n' | grep -qx -- "$PROJECT"
+            }
+            if ! known; then
+              kubectl -n jx annotate renovatejob "$JOB" renovate-operator.mogenius.com/discovery=true --overwrite >/dev/null
+              waited=0
+              while [ "$waited" -lt 180 ] && ! known; do sleep 5; waited=$((waited + 5)); done
+            fi
+            if known; then
+              kubectl -n jx annotate renovatejob "$JOB" "renovate-operator.mogenius.com/schedule=${PROJECT}" --overwrite >/dev/null
+              echo "==> scheduled renovate for ${PROJECT} on renovatejob/${JOB}"
             else
-              echo "==> ${JOB} created"
+              echo "::WARN ${PROJECT} not in renovatejob/${JOB}'s discovered list within 180s; the job's own schedule will pick the bump up"
             fi
   podTemplate:
     tolerations:
