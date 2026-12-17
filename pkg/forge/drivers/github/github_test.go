@@ -485,7 +485,7 @@ func TestSearchIssuesSendsLabelQualifiersAndReadsTheRepo(t *testing.T) {
 		w.Write([]byte(`{"items":[
 		 {"number":12,"title":"ba-question: FX","state":"open","html_url":"u12",
 		  "repository_url":"https://api.github.com/repos/mikelear/leartech-project-demo",
-		  "labels":[{"name":"ba-question"}]},
+		  "labels":[{"name":"ba-question"}],"pull_request":null},
 		 {"number":4,"title":"feature","state":"open","html_url":"u4",
 		  "repository_url":"https://api.github.com/repos/other/repo",
 		  "labels":[{"name":"feature-request"}],"pull_request":{}}
