@@ -129,27 +129,13 @@ spec:
           script: |
             #!/bin/sh
             set -e
-            PROJECT="${REPO_OWNER:-mikelear}/${REPO_NAME:-leartech-go-common}"
             JOB=renovate
             if ! kubectl -n jx get renovatejob "$JOB" >/dev/null; then
               echo "::WARN no renovatejob/${JOB} on this cluster (the Renovate scans live on GCP only); nothing to trigger"
               exit 0
             fi
-            known() {
-              kubectl -n jx get renovatejob "$JOB" -o jsonpath='{.status.projects[*].name}' \
-                | tr ' ' '\n' | grep -qx -- "$PROJECT"
-            }
-            if ! known; then
-              kubectl -n jx annotate renovatejob "$JOB" renovate-operator.mogenius.com/discovery=true --overwrite >/dev/null
-              waited=0
-              while [ "$waited" -lt 180 ] && ! known; do sleep 5; waited=$((waited + 5)); done
-            fi
-            if known; then
-              kubectl -n jx annotate renovatejob "$JOB" "renovate-operator.mogenius.com/schedule=${PROJECT}" --overwrite >/dev/null
-              echo "==> scheduled renovate for ${PROJECT} on renovatejob/${JOB}"
-            else
-              echo "::WARN ${PROJECT} not in renovatejob/${JOB}'s discovered list within 180s; the job's own schedule will pick the bump up"
-            fi
+            kubectl -n jx annotate renovatejob "$JOB" renovate-operator.mogenius.com/schedule-all=true --overwrite >/dev/null
+            echo "==> scheduled the estate renovate scan (go-common consumers bump on it)"
   podTemplate:
     tolerations:
     - key: sku
