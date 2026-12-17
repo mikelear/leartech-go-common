@@ -380,11 +380,20 @@ func TestAdminSurface_CreateOrgRepoAndUser(t *testing.T) {
 // label that makes it the BA queue — and the forge's answer (its number and URL) is what the
 // caller reports to the person who filed it.
 //
-// proven-by: TestCreateIssuePostsTheTitleBodyAndLabels
-func TestCreateIssuePostsTheTitleBodyAndLabels(t *testing.T) {
+// THE LABELS GO AS IDS. Gitea's CreateIssueOption.labels is []int64, so a name sent as a
+// string is a 409 from the forge ("cannot unmarshal string into Go struct field
+// CreateIssueOption.labels of type int64"). Each name is resolved against the repository's
+// own label list first.
+//
+// proven-by: TestCreateIssueResolvesLabelNamesToIDs
+func TestCreateIssueResolvesLabelNamesToIDs(t *testing.T) {
 	var gotMethod, gotPath string
 	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/labels") {
+			w.Write([]byte(`[{"id":4,"name":"ba-question"},{"id":7,"name":"size/S"}]`))
+			return
+		}
 		gotMethod, gotPath = r.Method, r.URL.Path
 		_ = json.NewDecoder(r.Body).Decode(&got)
 		w.Write([]byte(`{"number":9,"title":"t","body":"b","state":"open","html_url":"https://f/o/r/issues/9","labels":[{"name":"ba-question"}]}`))
@@ -402,11 +411,31 @@ func TestCreateIssuePostsTheTitleBodyAndLabels(t *testing.T) {
 		t.Fatalf("body sent = %v", got)
 	}
 	ls, _ := got["labels"].([]any)
-	if len(ls) != 1 || ls[0] != "ba-question" {
-		t.Fatalf("labels sent = %v", got["labels"])
+	if len(ls) != 1 || ls[0] != float64(4) {
+		t.Fatalf("labels sent = %v, want the label id 4", got["labels"])
 	}
 	if is.Number != 9 || is.URL != "https://f/o/r/issues/9" {
 		t.Fatalf("issue = %+v", is)
+	}
+}
+
+// A LABEL THE REPOSITORY DOES NOT DEFINE IS NAMED, NOT SILENTLY DROPPED: an Issue filed
+// without the ba-question label never enters the BA queue.
+//
+// proven-by: TestCreateIssueRefusesAnUndefinedLabel
+func TestCreateIssueRefusesAnUndefinedLabel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/labels") {
+			w.Write([]byte(`[{"id":4,"name":"size/S"}]`))
+			return
+		}
+		t.Errorf("an issue was created despite an undefined label: %s", r.URL.Path)
+	}))
+	defer srv.Close()
+	c := gitea.New(srv.URL, "t", srv.Client())
+	_, err := c.CreateIssue(context.Background(), forge.Repo{Owner: "o", Name: "r"}, "t", "b", []string{"ba-question"})
+	if err == nil || !strings.Contains(err.Error(), "ba-question") {
+		t.Fatalf("err = %v, want one naming the label", err)
 	}
 }
 

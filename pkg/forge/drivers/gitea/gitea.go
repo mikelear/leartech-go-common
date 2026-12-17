@@ -445,12 +445,20 @@ func (c *Client) SearchIssues(ctx context.Context, labels []string, state string
 }
 
 // CreateIssue implements forge.Forge.
+//
+// Gitea/Forgejo take label IDs in CreateIssueOption; a name sent as a string is a 409
+// from the forge. Each name is resolved to its id on THIS repository first, and a name
+// the repository does not define is an error naming it.
 func (c *Client) CreateIssue(ctx context.Context, repo forge.Repo, title, body string, labels []string) (forge.Issue, error) {
 	var out gtIssue
 	path := fmt.Sprintf("/repos/%s/%s/issues", repo.Owner, repo.Name)
 	in := map[string]any{"title": title, "body": body}
 	if len(labels) > 0 {
-		in["labels"] = labels
+		ids, err := c.labelIDs(ctx, repo, labels)
+		if err != nil {
+			return forge.Issue{}, err
+		}
+		in["labels"] = ids
 	}
 	if err := c.do(ctx, http.MethodPost, path, in, &out); err != nil {
 		return forge.Issue{}, err
@@ -465,6 +473,38 @@ func (c *Client) CreateIssue(ctx context.Context, repo forge.Repo, title, body s
 		Number: out.Number, Title: out.Title, Body: out.Body,
 		State: out.State, Labels: names, URL: out.HTMLURL,
 	}, nil
+}
+
+// labelIDs resolves label names to the ids this repository defines them under, paging
+// through the label list.
+func (c *Client) labelIDs(ctx context.Context, repo forge.Repo, names []string) ([]int64, error) {
+	type gtLabel struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}
+	byName := map[string]int64{}
+	for page := 1; ; page++ {
+		var batch []gtLabel
+		u := fmt.Sprintf("/repos/%s/%s/labels?limit=50&page=%d", repo.Owner, repo.Name, page)
+		if err := c.do(ctx, http.MethodGet, u, nil, &batch); err != nil {
+			return nil, err
+		}
+		for _, l := range batch {
+			byName[l.Name] = l.ID
+		}
+		if len(batch) < 50 {
+			break
+		}
+	}
+	ids := make([]int64, 0, len(names))
+	for _, n := range names {
+		id, ok := byName[n]
+		if !ok {
+			return nil, fmt.Errorf("gitea: label %q is not defined on %s/%s", n, repo.Owner, repo.Name)
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // FileAt implements forge.Forge. Gitea/Forgejo return the contents base64-encoded
