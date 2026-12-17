@@ -164,8 +164,9 @@ type gtPull struct {
 	Mergeable      bool   `json:"mergeable"`
 	HTMLURL        string `json:"html_url"`
 	Head           struct {
-		Ref string `json:"ref"`
-		SHA string `json:"sha"`
+		Ref   string `json:"ref"`
+		Label string `json:"label"`
+		SHA   string `json:"sha"`
 	} `json:"head"`
 	Base struct {
 		Ref string `json:"ref"`
@@ -196,12 +197,32 @@ func (p gtPull) toForge() forge.PullRequest {
 	}
 	return forge.PullRequest{
 		Number: p.Number, Title: p.Title, Body: p.Body,
-		HeadBranch: p.Head.Ref, BaseBranch: p.Base.Ref,
+		HeadBranch: headBranch(p.Head.Ref, p.Head.Label), BaseBranch: p.Base.Ref,
 		HeadSHA: p.Head.SHA, BaseSHA: p.Base.SHA,
 		State: p.State, Merged: p.Merged, MergedAt: p.MergedAt,
 		MergeCommitSHA: p.MergeCommitSHA, Mergeable: mergeable,
 		Labels: labels, HTMLURL: p.HTMLURL,
 	}
+}
+
+// headBranch resolves the PR's head branch NAME from a Gitea/Forgejo head object.
+//
+// Forgejo reports head.ref as the synthetic "refs/pull/<n>/head" with the branch in
+// head.label (measured on customer17: {"ref":"refs/pull/2/head",
+// "label":"docs/how-it-is-verified"}), where GitHub reports the branch name in head.ref.
+// A refs/pull/ ref is therefore resolved from the label, with any "owner:" prefix stripped.
+//
+// proven-by: TestPullRequestHeadBranch_ResolvedFromForgejoPullRef
+// proven-by: TestPullRequestHeadBranch_PlainRefAndOwnerLabel
+// proven-by: TestFindOpenPRByHead_MatchesForgejoPullRef
+func headBranch(ref, label string) string {
+	if !strings.HasPrefix(ref, "refs/pull/") {
+		return ref
+	}
+	if i := strings.LastIndex(label, ":"); i >= 0 {
+		return label[i+1:]
+	}
+	return label
 }
 
 // GetPullRequest implements forge.Forge.
@@ -223,7 +244,7 @@ func (c *Client) FindOpenPRByHead(ctx context.Context, repo forge.Repo, head str
 		return forge.PullRequest{}, err
 	}
 	for _, p := range out {
-		if p.Head.Ref == head {
+		if headBranch(p.Head.Ref, p.Head.Label) == head {
 			return p.toForge(), nil
 		}
 	}
