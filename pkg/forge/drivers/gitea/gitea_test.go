@@ -484,3 +484,70 @@ func TestSearchIssuesCarriesTheRepoLabelsAndIsPR(t *testing.T) {
 		}
 	}
 }
+
+// The head-ref a REAL Forgejo pull request reports. Measured on customer17, 2026-12-17:
+//
+//	"head": {"ref": "refs/pull/2/head", "label": "docs/how-it-is-verified", "sha": "b58e50dd…"}
+//
+// HeadBranch must be the branch NAME, not the synthetic pull ref: the orchestrator's
+// head-ref guard compares it with the AgentRun's headBranch and refuses to resolve the
+// PR's outcome when they differ, and FindOpenPRByHead matches it against a pushed branch.
+func TestPullRequestHeadBranch_ResolvedFromForgejoPullRef(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"number":2,"state":"open","merged":true,
+		   "head":{"ref":"refs/pull/2/head","label":"docs/how-it-is-verified","sha":"b58e50dd"},
+		   "base":{"ref":"main","sha":"2a176d73"}}`))
+	}))
+	defer srv.Close()
+	c := gitea.New(srv.URL, "t", srv.Client())
+	pr, err := c.GetPullRequest(context.Background(), forge.Repo{Owner: "o", Name: "r"}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.HeadBranch != "docs/how-it-is-verified" {
+		t.Fatalf("HeadBranch = %q, want the branch name, not the pull ref", pr.HeadBranch)
+	}
+	if pr.BaseBranch != "main" {
+		t.Fatalf("BaseBranch = %q", pr.BaseBranch)
+	}
+}
+
+// A GitHub-shaped head.ref (a plain branch name) is unchanged, and an owner-prefixed
+// label still yields the branch name alone.
+func TestPullRequestHeadBranch_PlainRefAndOwnerLabel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/pulls/1") {
+			w.Write([]byte(`{"number":1,"head":{"ref":"feat/x"},"base":{"ref":"main"}}`))
+			return
+		}
+		w.Write([]byte(`{"number":2,"head":{"ref":"refs/pull/2/head","label":"org:feat/y"},"base":{"ref":"main"}}`))
+	}))
+	defer srv.Close()
+	c := gitea.New(srv.URL, "t", srv.Client())
+	pr, err := c.GetPullRequest(context.Background(), forge.Repo{Owner: "o", Name: "r"}, 1)
+	if err != nil || pr.HeadBranch != "feat/x" {
+		t.Fatalf("plain ref: %q %v", pr.HeadBranch, err)
+	}
+	pr, err = c.GetPullRequest(context.Background(), forge.Repo{Owner: "o", Name: "r"}, 2)
+	if err != nil || pr.HeadBranch != "feat/y" {
+		t.Fatalf("owner-prefixed label: %q %v", pr.HeadBranch, err)
+	}
+}
+
+// FindOpenPRByHead must match the branch on the same resolved value, or EnsurePR never
+// adopts and opens a duplicate pull request on every retry.
+func TestFindOpenPRByHead_MatchesForgejoPullRef(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`[{"number":3,"state":"open","head":{"ref":"other","label":"other"},"base":{"ref":"main"}},
+		                 {"number":8,"state":"open","head":{"ref":"refs/pull/8/head","label":"feat"},"base":{"ref":"main"}}]`))
+	}))
+	defer srv.Close()
+	c := gitea.New(srv.URL, "t", srv.Client())
+	pr, err := c.FindOpenPRByHead(context.Background(), forge.Repo{Owner: "o", Name: "r"}, "feat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.Number != 8 {
+		t.Fatalf("matched wrong PR: %d", pr.Number)
+	}
+}
