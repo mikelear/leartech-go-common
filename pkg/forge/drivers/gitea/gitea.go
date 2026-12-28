@@ -416,16 +416,21 @@ func (c *Client) GetIssue(ctx context.Context, repo forge.Repo, number int) (for
 	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
 		return forge.Issue{}, err
 	}
-	labels := make([]string, 0, len(out.Labels))
-	for _, l := range out.Labels {
+	return out.toForge(), nil
+}
+
+// toForge maps Gitea's issue wire shape onto the forge-neutral one.
+func (g gtIssue) toForge() forge.Issue {
+	labels := make([]string, 0, len(g.Labels))
+	for _, l := range g.Labels {
 		if l.Name != "" {
 			labels = append(labels, l.Name)
 		}
 	}
 	return forge.Issue{
-		Number: out.Number, Title: out.Title, Body: out.Body,
-		State: out.State, Labels: labels, URL: out.HTMLURL,
-	}, nil
+		Number: g.Number, Title: g.Title, Body: g.Body,
+		State: g.State, Labels: labels, URL: g.HTMLURL,
+	}
 }
 
 // SearchIssues implements forge.Forge: Gitea's cross-repository issues search, which is the
@@ -484,21 +489,29 @@ func (c *Client) CreateIssue(ctx context.Context, repo forge.Repo, title, body s
 	if err := c.do(ctx, http.MethodPost, path, in, &out); err != nil {
 		return forge.Issue{}, err
 	}
-	names := make([]string, 0, len(out.Labels))
-	for _, l := range out.Labels {
-		if l.Name != "" {
-			names = append(names, l.Name)
-		}
-	}
-	return forge.Issue{
-		Number: out.Number, Title: out.Title, Body: out.Body,
-		State: out.State, Labels: names, URL: out.HTMLURL,
-	}, nil
+	return out.toForge(), nil
 }
 
 // labelIDs resolves label names to the ids this repository defines them under, paging
 // through the label list.
 func (c *Client) labelIDs(ctx context.Context, repo forge.Repo, names []string) ([]int64, error) {
+	byName, err := c.labelIndex(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, 0, len(names))
+	for _, n := range names {
+		id, ok := byName[n]
+		if !ok {
+			return nil, fmt.Errorf("gitea: label %q is not defined on %s/%s", n, repo.Owner, repo.Name)
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+// labelIndex is the repo's labels by name, paging through the label list.
+func (c *Client) labelIndex(ctx context.Context, repo forge.Repo) (map[string]int64, error) {
 	type gtLabel struct {
 		ID   int64  `json:"id"`
 		Name string `json:"name"`
@@ -514,18 +527,71 @@ func (c *Client) labelIDs(ctx context.Context, repo forge.Repo, names []string) 
 			byName[l.Name] = l.ID
 		}
 		if len(batch) < 50 {
-			break
+			return byName, nil
 		}
 	}
-	ids := make([]int64, 0, len(names))
-	for _, n := range names {
-		id, ok := byName[n]
-		if !ok {
-			return nil, fmt.Errorf("gitea: label %q is not defined on %s/%s", n, repo.Owner, repo.Name)
-		}
-		ids = append(ids, id)
+}
+
+// UpdateIssue implements forge.Forge.
+func (c *Client) UpdateIssue(ctx context.Context, repo forge.Repo, number int, body string) (forge.Issue, error) {
+	var out gtIssue
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d", repo.Owner, repo.Name, number)
+	if err := c.do(ctx, http.MethodPatch, path, map[string]any{"body": body}, &out); err != nil {
+		return forge.Issue{}, err
 	}
-	return ids, nil
+	return out.toForge(), nil
+}
+
+// CloseIssue implements forge.Forge.
+func (c *Client) CloseIssue(ctx context.Context, repo forge.Repo, number int) (forge.Issue, error) {
+	var out gtIssue
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d", repo.Owner, repo.Name, number)
+	if err := c.do(ctx, http.MethodPatch, path, map[string]any{"state": "closed"}, &out); err != nil {
+		return forge.Issue{}, err
+	}
+	return out.toForge(), nil
+}
+
+// AddIssueLabels implements forge.Forge: the add-labels endpoint takes ids, so each name is
+// ensured on the repo and resolved to its id first.
+func (c *Client) AddIssueLabels(ctx context.Context, repo forge.Repo, number int, labels []string) (forge.Issue, error) {
+	if len(labels) == 0 {
+		return c.GetIssue(ctx, repo, number)
+	}
+	for _, n := range labels {
+		if err := c.EnsureLabel(ctx, repo, n, defaultLabelColor, ""); err != nil {
+			return forge.Issue{}, err
+		}
+	}
+	ids, err := c.labelIDs(ctx, repo, labels)
+	if err != nil {
+		return forge.Issue{}, err
+	}
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d/labels", repo.Owner, repo.Name, number)
+	if err := c.do(ctx, http.MethodPost, path, map[string]any{"labels": ids}, nil); err != nil {
+		return forge.Issue{}, err
+	}
+	return c.GetIssue(ctx, repo, number)
+}
+
+// defaultLabelColor is the colour a label created here is given when the caller names none.
+const defaultLabelColor = "ededed"
+
+// EnsureLabel implements forge.Forge. Gitea addresses a label by id, so the repo's label list
+// is the only way to ask whether the name is already defined.
+func (c *Client) EnsureLabel(ctx context.Context, repo forge.Repo, name, color, description string) error {
+	byName, err := c.labelIndex(ctx, repo)
+	if err != nil {
+		return err
+	}
+	if _, ok := byName[name]; ok {
+		return nil
+	}
+	in := map[string]any{"name": name, "color": strings.TrimPrefix(color, "#")}
+	if description != "" {
+		in["description"] = description
+	}
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/labels", repo.Owner, repo.Name), in, nil)
 }
 
 // FileAt implements forge.Forge. Gitea/Forgejo return the contents base64-encoded

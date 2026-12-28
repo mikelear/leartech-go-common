@@ -76,6 +76,18 @@ func (f *fakeForge) CreateIssue(_ context.Context, _ forge.Repo, title, body str
 func (f *fakeForge) SearchIssues(context.Context, []string, string) ([]forge.Issue, error) {
 	return nil, nil
 }
+func (f *fakeForge) UpdateIssue(_ context.Context, _ forge.Repo, number int, body string) (forge.Issue, error) {
+	return forge.Issue{Number: number, Body: body}, nil
+}
+func (f *fakeForge) CloseIssue(_ context.Context, _ forge.Repo, number int) (forge.Issue, error) {
+	return forge.Issue{Number: number, State: "closed"}, nil
+}
+func (f *fakeForge) AddIssueLabels(_ context.Context, _ forge.Repo, number int, labels []string) (forge.Issue, error) {
+	return forge.Issue{Number: number, Labels: labels}, nil
+}
+func (f *fakeForge) EnsureLabel(context.Context, forge.Repo, string, string, string) error {
+	return nil
+}
 func (f *fakeForge) FileAt(context.Context, forge.Repo, string, string) (forge.File, error) {
 	return forge.File{}, forge.ErrNotFound
 }

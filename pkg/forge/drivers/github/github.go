@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -388,16 +389,21 @@ func (c *Client) GetIssue(ctx context.Context, repo forge.Repo, number int) (for
 	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
 		return forge.Issue{}, err
 	}
-	labels := make([]string, 0, len(out.Labels))
-	for _, l := range out.Labels {
+	return out.toForge(), nil
+}
+
+// toForge maps GitHub's issue wire shape onto the forge-neutral one.
+func (g ghIssue) toForge() forge.Issue {
+	labels := make([]string, 0, len(g.Labels))
+	for _, l := range g.Labels {
 		if l.Name != "" {
 			labels = append(labels, l.Name)
 		}
 	}
 	return forge.Issue{
-		Number: out.Number, Title: out.Title, Body: out.Body,
-		State: out.State, Labels: labels, URL: out.HTMLURL,
-	}, nil
+		Number: g.Number, Title: g.Title, Body: g.Body,
+		State: g.State, Labels: labels, URL: g.HTMLURL,
+	}
 }
 
 // SearchIssues implements forge.Forge: GitHub's issue search, the same query `gh search issues`
@@ -463,16 +469,65 @@ func (c *Client) CreateIssue(ctx context.Context, repo forge.Repo, title, body s
 	if err := c.do(ctx, http.MethodPost, path, in, &out); err != nil {
 		return forge.Issue{}, err
 	}
-	names := make([]string, 0, len(out.Labels))
-	for _, l := range out.Labels {
-		if l.Name != "" {
-			names = append(names, l.Name)
+	return out.toForge(), nil
+}
+
+// UpdateIssue implements forge.Forge.
+func (c *Client) UpdateIssue(ctx context.Context, repo forge.Repo, number int, body string) (forge.Issue, error) {
+	var out ghIssue
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d", repo.Owner, repo.Name, number)
+	if err := c.do(ctx, http.MethodPatch, path, map[string]any{"body": body}, &out); err != nil {
+		return forge.Issue{}, err
+	}
+	return out.toForge(), nil
+}
+
+// CloseIssue implements forge.Forge.
+func (c *Client) CloseIssue(ctx context.Context, repo forge.Repo, number int) (forge.Issue, error) {
+	var out ghIssue
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d", repo.Owner, repo.Name, number)
+	if err := c.do(ctx, http.MethodPatch, path, map[string]any{"state": "closed"}, &out); err != nil {
+		return forge.Issue{}, err
+	}
+	return out.toForge(), nil
+}
+
+// defaultLabelColor is the colour a label created here is given when the caller names none.
+const defaultLabelColor = "ededed"
+
+// AddIssueLabels implements forge.Forge: each label is ensured on the repo first, because
+// GitHub rejects an issue label the repo does not define.
+func (c *Client) AddIssueLabels(ctx context.Context, repo forge.Repo, number int, labels []string) (forge.Issue, error) {
+	for _, n := range labels {
+		if err := c.EnsureLabel(ctx, repo, n, defaultLabelColor, ""); err != nil {
+			return forge.Issue{}, err
 		}
 	}
-	return forge.Issue{
-		Number: out.Number, Title: out.Title, Body: out.Body,
-		State: out.State, Labels: names, URL: out.HTMLURL,
-	}, nil
+	if len(labels) == 0 {
+		return c.GetIssue(ctx, repo, number)
+	}
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d/labels", repo.Owner, repo.Name, number)
+	if err := c.do(ctx, http.MethodPost, path, map[string]any{"labels": labels}, nil); err != nil {
+		return forge.Issue{}, err
+	}
+	return c.GetIssue(ctx, repo, number)
+}
+
+// EnsureLabel implements forge.Forge: a GET of the label by name, then a POST when it is 404.
+func (c *Client) EnsureLabel(ctx context.Context, repo forge.Repo, name, color, description string) error {
+	path := fmt.Sprintf("/repos/%s/%s/labels/%s", repo.Owner, repo.Name, url.PathEscape(name))
+	err := c.do(ctx, http.MethodGet, path, nil, nil)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, forge.ErrNotFound) {
+		return err
+	}
+	in := map[string]any{"name": name, "color": strings.TrimPrefix(color, "#")}
+	if description != "" {
+		in["description"] = description
+	}
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/labels", repo.Owner, repo.Name), in, nil)
 }
 
 // FileAt implements forge.Forge.

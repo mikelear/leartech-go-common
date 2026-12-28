@@ -512,3 +512,108 @@ func TestSearchIssuesSendsLabelQualifiersAndReadsTheRepo(t *testing.T) {
 		}
 	}
 }
+
+// UpdateIssue and CloseIssue are both a PATCH of the issue, and the body they send is the only
+// difference: a body edit must not close the issue and a close must not blank the body.
+//
+// proven-by: TestUpdateIssueAndCloseIssue_PatchOnlyTheirOwnField
+func TestUpdateIssueAndCloseIssue_PatchOnlyTheirOwnField(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch {
+			t.Errorf("method = %s, want PATCH", r.Method)
+		}
+		var in map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		bodies = append(bodies, in)
+		w.Write([]byte(`{"number":7,"state":"closed","body":"b","labels":[{"name":"test-regression"}]}`))
+	}))
+	defer srv.Close()
+
+	c := github.New(srv.URL, "t", srv.Client())
+	repo := forge.Repo{Owner: "o", Name: "r"}
+	if _, err := c.UpdateIssue(context.Background(), repo, 7, "b"); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := c.CloseIssue(context.Background(), repo, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("requests = %d, want 2", len(bodies))
+	}
+	if _, ok := bodies[0]["state"]; ok {
+		t.Errorf("UpdateIssue sent a state field: %v", bodies[0])
+	}
+	if bodies[1]["state"] != "closed" {
+		t.Errorf("CloseIssue state = %v, want closed", bodies[1]["state"])
+	}
+	if _, ok := bodies[1]["body"]; ok {
+		t.Errorf("CloseIssue sent a body field: %v", bodies[1])
+	}
+	if closed.State != "closed" || len(closed.Labels) != 1 {
+		t.Errorf("CloseIssue result = %+v", closed)
+	}
+}
+
+// A label GitHub does not define on the repo is a 422 on the issue, so AddIssueLabels ensures the
+// label first and only then attaches it.
+//
+// proven-by: TestAddIssueLabels_EnsuresTheLabelThenAttachesIt
+func TestAddIssueLabels_EnsuresTheLabelThenAttachesIt(t *testing.T) {
+	var posted []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/labels/"):
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"message":"Not Found"}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues/7/labels"):
+			posted = append(posted, "attach")
+			w.Write([]byte(`[{"name":"test-regression"}]`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/labels"):
+			posted = append(posted, "create-label")
+			w.Write([]byte(`{"name":"test-regression","color":"ededed"}`))
+		case r.Method == http.MethodGet:
+			w.Write([]byte(`{"number":7,"labels":[{"name":"test-regression"}]}`))
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	c := github.New(srv.URL, "t", srv.Client())
+	got, err := c.AddIssueLabels(context.Background(), forge.Repo{Owner: "o", Name: "r"}, 7, []string{"test-regression"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(posted, ",") != "create-label,attach" {
+		t.Fatalf("calls = %v, want the label created before the attach", posted)
+	}
+	if len(got.Labels) != 1 || got.Labels[0] != "test-regression" {
+		t.Fatalf("issue labels = %v", got.Labels)
+	}
+}
+
+// An existing label is left alone: EnsureLabel asks and stops at the 200.
+//
+// proven-by: TestEnsureLabel_LeavesAnExistingLabelAlone
+func TestEnsureLabel_LeavesAnExistingLabelAlone(t *testing.T) {
+	posts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posts++
+		}
+		w.Write([]byte(`{"name":"test-regression"}`))
+	}))
+	defer srv.Close()
+
+	c := github.New(srv.URL, "t", srv.Client())
+	if err := c.EnsureLabel(context.Background(), forge.Repo{Owner: "o", Name: "r"}, "test-regression", "ededed", ""); err != nil {
+		t.Fatal(err)
+	}
+	if posts != 0 {
+		t.Fatalf("EnsureLabel created a label that already existed (%d POSTs)", posts)
+	}
+}

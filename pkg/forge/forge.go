@@ -243,6 +243,20 @@ type Forge interface {
 	// This is the forge-neutral form of `gh search issues label:"a" label:"b" is:open`.
 	SearchIssues(ctx context.Context, labels []string, state string) ([]Issue, error)
 
+	// UpdateIssue replaces an issue's body and returns the issue as the forge recorded it.
+	UpdateIssue(ctx context.Context, repo Repo, number int, body string) (Issue, error)
+
+	// CloseIssue closes an issue and returns it as the forge recorded it.
+	CloseIssue(ctx context.Context, repo Repo, number int) (Issue, error)
+
+	// AddIssueLabels adds labels to an issue, creating on the repo any label it does not
+	// define yet (EnsureLabel), and returns the issue with them on.
+	AddIssueLabels(ctx context.Context, repo Repo, number int, labels []string) (Issue, error)
+
+	// EnsureLabel creates a label on the repo unless it is already defined there. An
+	// existing label is left as it is.
+	EnsureLabel(ctx context.Context, repo Repo, name, color, description string) error
+
 	// FileAt reads one file's contents at ref. ref may be a branch, tag or SHA;
 	// empty means the repo's default branch.
 	FileAt(ctx context.Context, repo Repo, path, ref string) (File, error)
