@@ -569,3 +569,112 @@ func TestFindPRByHead_MatchesForgejoPullRef(t *testing.T) {
 		t.Fatalf("wrong PR: %+v", pr)
 	}
 }
+
+// Forgejo takes label IDS, not names, on the add-labels endpoint — a name sent as a string is a 409
+// — so AddIssueLabels resolves each name on the repo's label list first.
+//
+// proven-by: TestAddIssueLabels_Gitea_SendsLabelIDs
+func TestAddIssueLabels_Gitea_SendsLabelIDs(t *testing.T) {
+	var attached []any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/labels"):
+			w.Write([]byte(`[{"id":11,"name":"test-regression"}]`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues/4/labels"):
+			var in struct {
+				Labels []any `json:"labels"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			attached = in.Labels
+			w.Write([]byte(`[{"id":11,"name":"test-regression"}]`))
+		case r.Method == http.MethodGet:
+			w.Write([]byte(`{"number":4,"labels":[{"name":"test-regression"}]}`))
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	c := gitea.New(srv.URL, "t", srv.Client())
+	got, err := c.AddIssueLabels(context.Background(), forge.Repo{Owner: "o", Name: "r"}, 4, []string{"test-regression"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(attached) != 1 || fmt.Sprint(attached[0]) != "11" {
+		t.Fatalf("attached labels = %v, want the id 11", attached)
+	}
+	if len(got.Labels) != 1 || got.Labels[0] != "test-regression" {
+		t.Fatalf("issue labels = %v", got.Labels)
+	}
+}
+
+// A label the repo does not define is created by EnsureLabel, so a consumer's label does not fail
+// the issue it was meant to route.
+//
+// proven-by: TestEnsureLabel_Gitea_CreatesWhatIsMissing
+func TestEnsureLabel_Gitea_CreatesWhatIsMissing(t *testing.T) {
+	var created []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			w.Write([]byte(`[{"id":1,"name":"bug"}]`))
+		case http.MethodPost:
+			var in map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			created = append(created, in)
+			w.Write([]byte(`{"id":2,"name":"test-regression"}`))
+		}
+	}))
+	defer srv.Close()
+
+	c := gitea.New(srv.URL, "t", srv.Client())
+	repo := forge.Repo{Owner: "o", Name: "r"}
+	if err := c.EnsureLabel(context.Background(), repo, "test-regression", "ededed", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(created) != 1 || created[0]["name"] != "test-regression" {
+		t.Fatalf("created = %v, want the missing label", created)
+	}
+	if err := c.EnsureLabel(context.Background(), repo, "bug", "ededed", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(created) != 1 {
+		t.Fatalf("EnsureLabel created an existing label: %v", created)
+	}
+}
+
+// UpdateIssue and CloseIssue are one PATCH endpoint on Forgejo too; the body each sends is the
+// whole difference.
+//
+// proven-by: TestUpdateIssueAndCloseIssue_Gitea_PatchTheIssue
+func TestUpdateIssueAndCloseIssue_Gitea_PatchTheIssue(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch {
+			t.Errorf("method = %s, want PATCH", r.Method)
+		}
+		var in map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		bodies = append(bodies, in)
+		w.Write([]byte(`{"number":4,"state":"closed","body":"b"}`))
+	}))
+	defer srv.Close()
+
+	c := gitea.New(srv.URL, "t", srv.Client())
+	repo := forge.Repo{Owner: "o", Name: "r"}
+	if _, err := c.UpdateIssue(context.Background(), repo, 4, "b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CloseIssue(context.Background(), repo, 4); err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 2 || bodies[0]["body"] != "b" || bodies[1]["state"] != "closed" {
+		t.Fatalf("PATCH bodies = %v", bodies)
+	}
+}
