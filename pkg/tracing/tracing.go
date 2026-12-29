@@ -34,9 +34,13 @@
 //	    tracing.WithoutWarmup(), // opt out for services that don't need it
 //	)
 //
-// Defaults assume in-cluster deployment in jx-staging:
+// The endpoint is CONFIGURATION, not a default: OTEL_EXPORTER_OTLP_ENDPOINT from the
+// chart's value (tracing.endpoint), or WithEndpoint. It names a Service in a namespace,
+// and a namespace belongs to one cluster — the build cluster's Tempo is in
+// jx-observability, a customer's is in observability. With neither set, tracing is off
+// and Init says so on stderr.
 //
-//	OTEL_EXPORTER_OTLP_ENDPOINT  default: tempo.jx-observability:4318
+//	OTEL_EXPORTER_OTLP_ENDPOINT  the Tempo endpoint, from the chart's value
 //	OTEL_TRACES_DISABLED         set to "1" to no-op (local dev)
 package tracing
 
@@ -57,7 +61,6 @@ import (
 
 // Default values — see package doc for rationale.
 const (
-	defaultEndpoint      = "tempo.jx-observability:4318"
 	defaultBatchTimeout  = 1 * time.Second
 	defaultWarmupTimeout = 3 * time.Second
 )
@@ -81,8 +84,8 @@ type config struct {
 // WithEndpoint overrides the OTLP-HTTP endpoint. Format: "host:port"
 // without scheme (otlptracehttp.WithEndpoint adds http:// when
 // otlptracehttp.WithInsecure is set, which Init does). When unset,
-// OTEL_EXPORTER_OTLP_ENDPOINT env is consulted, then the package
-// default (tempo.jx-observability:4318) is used.
+// OTEL_EXPORTER_OTLP_ENDPOINT env is consulted, and with neither set tracing is
+// off — see the package doc for why there is no default endpoint.
 func WithEndpoint(endpoint string) Option {
 	return func(c *config) { c.endpoint = endpoint }
 }
@@ -131,11 +134,18 @@ func Init(ctx context.Context, serviceName, version, clusterTag string, opts ...
 		warmupTimeout: defaultWarmupTimeout,
 		sampler:       sdktrace.AlwaysSample(),
 	}
-	if cfg.endpoint == "" {
-		cfg.endpoint = defaultEndpoint
-	}
 	for _, opt := range opts {
 		opt(&cfg)
+	}
+	if cfg.endpoint == "" {
+		// NO GUESSED NAMESPACE. The endpoint names a Service in a namespace, and a
+		// namespace is a fact about one cluster: the build cluster's Tempo is in
+		// jx-observability and a customer's is in observability, if it runs one at
+		// all. So the endpoint is CONFIGURATION — OTEL_EXPORTER_OTLP_ENDPOINT from
+		// the chart's value — and absent it tracing is a no-op that says so,
+		// rather than an exporter aimed at a name that resolves nowhere.
+		fmt.Fprintln(os.Stderr, "tracing: no OTEL_EXPORTER_OTLP_ENDPOINT and no WithEndpoint — tracing is OFF (set the chart's tracing.endpoint)")
+		return func(context.Context) error { return nil }, nil
 	}
 
 	exp, err := otlptracehttp.New(ctx,
