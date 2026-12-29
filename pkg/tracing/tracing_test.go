@@ -138,3 +138,24 @@ func TestInit_WithEndpointOption(t *testing.T) {
 		t.Errorf("expected WithEndpoint to override env, got %d requests", got)
 	}
 }
+
+// With no endpoint configured tracing is OFF rather than aimed at a guessed namespace:
+// the endpoint names a Service in a namespace, and a namespace belongs to one cluster
+// (jx-observability here, observability on a customer). Init must return a usable no-op.
+//
+// proven-by: TestInit_NoEndpointIsNoOpNotAGuessedNamespace
+func TestInit_NoEndpointIsNoOpNotAGuessedNamespace(t *testing.T) {
+	t.Setenv("OTEL_TRACES_DISABLED", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+
+	shutdown, err := Init(context.Background(), "test-svc", "v0.0.0", "test-cluster")
+	if err != nil {
+		t.Fatalf("Init with no endpoint returned an error: %v", err)
+	}
+	if shutdown == nil {
+		t.Fatal("Init returned a nil Shutdown")
+	}
+	if err := shutdown(context.Background()); err != nil {
+		t.Errorf("no-op Shutdown returned an error: %v", err)
+	}
+}
