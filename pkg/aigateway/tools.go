@@ -33,6 +33,11 @@ type Tool struct {
 	Available bool `json:"available"`
 	// Scope names what a caller would need, so unavailable is actionable.
 	Scope string `json:"scope,omitempty"`
+	// Free is true when calling this tool costs nothing on this cluster — the
+	// keyless search lane (SearXNG). A caller that asks the operator before a
+	// spend can skip the prompt for a free tool. Absent (false) = assumed to
+	// cost, because an unknown is not a promise of free.
+	Free bool `json:"free,omitempty"`
 }
 
 type toolsResponse struct {
