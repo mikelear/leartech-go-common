@@ -49,3 +49,29 @@ func TestTools_OldGateway404IsAnError(t *testing.T) {
 		t.Fatal("404 decoded without error — an older gateway would be misread as hosting no tools")
 	}
 }
+
+// THE FREE FLAG DECODES. A gateway whose selected search provider is the keyless
+// one (SearXNG) publishes `free: true` on the search tool, and a caller that asks
+// the operator before a spend needs to read it — absent is false, because an
+// unknown is not a promise of free.
+//
+// proven-by: TestTools_DecodesTheFreeFlag
+func TestTools_DecodesTheFreeFlag(t *testing.T) {
+	srv, _ := serveCapture(t, func(r *http.Request, _ []byte) (int, string) {
+		return 200, `{"object":"list","data":[
+			{"type":"function","available":true,"free":true,
+			 "function":{"name":"search","description":"Search the web","parameters":{"type":"object"}}},
+			{"type":"function","available":true,
+			 "function":{"name":"fetch","description":"Fetch a URL","parameters":{"type":"object"}}}]}`
+	})
+	tools, err := New(srv.URL, testToken, srv.Client()).Tools(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tools[0].Free {
+		t.Errorf("search reported free:true and it did not decode: %+v", tools[0])
+	}
+	if tools[1].Free {
+		t.Errorf("fetch omitted `free` and decoded as free — an unknown is not a promise: %+v", tools[1])
+	}
+}
